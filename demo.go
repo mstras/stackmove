@@ -55,6 +55,7 @@ func demoServer() *Scan {
 		{Level: "note", Title: "These have this server's address (192.168.1.20) in their settings: homepage, paperless", Fix: "Give the new server the same address after the move and they need no changes."},
 	}
 	sc.Places = places(sc, nil)
+	demoStores(sc)
 	for i, p := range sc.Places {
 		if n, ok := demoSizes[p.Path]; ok {
 			sc.Places[i].Size = n
@@ -97,6 +98,9 @@ func (e *engine) demoConnect(host string, port int) error {
 		e.update(func(s *State) {
 			s.Target = &Target{Host: host, Port: port, Name: "newbox", OS: "Ubuntu 24.04.3 LTS", Arch: "amd64", CPUs: 8, MemKB: 65 << 20, Finger: "SHA256:demo", Ready: true}
 			s.Phase = "choose"
+			if s.Task == "storage" {
+				s.Phase = "send"
+			}
 		})
 		return nil
 	})
@@ -245,7 +249,151 @@ func (e *engine) demoRollback() error {
 				return err
 			}
 		}
-		e.update(func(s *State) { s.Record, s.Phase = nil, "switch" })
+		e.update(func(s *State) {
+			s.Record, s.Phase = nil, "switch"
+			if s.Task == "unpack" {
+				s.Phase = "copy"
+			}
+		})
 		return nil
+	})
+}
+
+func (e *engine) demoSteps(kind string, steps []string, end func(*State)) error {
+	return e.start(kind, steps, func(ctx context.Context, j *jobCtl) error {
+		for range steps {
+			j.next()
+			for i := 0; i < 10; i++ {
+				j.set(func(b *Job) { b.Pct = float64(i) * 10 })
+				if err := nap(ctx, 90*time.Millisecond); err != nil {
+					return err
+				}
+			}
+		}
+		e.update(end)
+		return nil
+	})
+}
+
+func (e *engine) demoPack(dir string, o PackOptions) error {
+	return e.start("pack", []string{"Check there's room", "Back up your databases", "Pack your data", "Pack your apps", "Check the file"}, func(ctx context.Context, j *jobCtl) error {
+		st := e.copyState()
+		units := places(st.Scan, st.Picked)
+		for n := 0; n < 5; n++ {
+			j.next()
+			if n != 2 {
+				if err := nap(ctx, 600*time.Millisecond); err != nil {
+					return err
+				}
+				continue
+			}
+			for i, s := range st.picked() {
+				j.where(s.Name, "moving", "")
+				j.now("%s", s.Dir)
+				j.detail("%d of %d", min(len(units), (i+1)*len(units)/len(st.picked())), len(units))
+				j.set(func(b *Job) { b.Pct = float64(i) * 100 / float64(len(st.picked())) })
+				if err := nap(ctx, 400*time.Millisecond); err != nil {
+					return err
+				}
+				j.where(s.Name, "copied", "")
+			}
+		}
+		name := dir + "/homelab-2026-12-26-1610.tar"
+		if o.Compress {
+			name += ".gz"
+		}
+		if o.Password != "" {
+			name += ".locked"
+		}
+		e.update(func(s *State) {
+			s.Pack, s.Phase = &Pack{File: name, Size: 61e9, Locked: o.Password != "", Off: o.Off}, "done"
+			if o.Off {
+				s.Paused = []Stopped{{Name: "demo"}}
+			}
+		})
+		return nil
+	})
+}
+
+func (e *engine) demoOpen() error {
+	return e.start("open", []string{"Open the file"}, func(ctx context.Context, j *jobCtl) error {
+		j.next()
+		if err := nap(ctx, 700*time.Millisecond); err != nil {
+			return err
+		}
+		sc := demoServer()
+		sc.Units, sc.Issues = sc.Places, nil
+		e.useScan(sc)
+		e.update(func(s *State) {
+			s.Opened = &Opened{File: "/media/usb/homelab-2026-12-26-1610.tar.gz", ID: "demo", Made: time.Now()}
+			s.Target = &Target{Name: "newbox", Host: "192.168.1.50", Arch: "amd64", Ready: true}
+			s.Phase = "choose"
+		})
+		return nil
+	})
+}
+
+func (e *engine) demoUnpack() error {
+	return e.start("unpack", []string{"Check this server", "Unpack your data", "Update folder names", "Start your apps"}, func(ctx context.Context, j *jobCtl) error {
+		st := e.copyState()
+		j.next()
+		if err := nap(ctx, 500*time.Millisecond); err != nil {
+			return err
+		}
+		j.next()
+		if err := e.demoSend(ctx, j, false, 30*time.Millisecond); err != nil {
+			return err
+		}
+		j.next()
+		if err := nap(ctx, 400*time.Millisecond); err != nil {
+			return err
+		}
+		j.next()
+		e.update(func(s *State) { s.Record, s.Phase = &Record{At: time.Now()}, "done" })
+		for i, s := range st.picked() {
+			j.now("%s", s.Name)
+			j.set(func(b *Job) { b.Pct = float64(i) * 100 / float64(len(st.picked())) })
+			if err := nap(ctx, 250*time.Millisecond); err != nil {
+				return err
+			}
+			j.where(s.Name, "new", "")
+		}
+		return nil
+	})
+}
+
+func demoStores(sc *Scan) {
+	sc.Disks = []Disk{{"/", 38e9, 250e9}, {"/mnt/media", 1.4e12, 4e12}, {"/mnt/photos", 21e9, 250e9}}
+	sc.Stores = []Store{
+		{Path: "/mnt/photos/library", Kind: "folder", Stacks: []string{"immich"}, Size: 184e9, Disk: "/mnt/photos"},
+		{Path: "/mnt/media/audiobooks", Kind: "folder", Stacks: []string{"audiobookshelf"}, Size: 41e9, Disk: "/mnt/media"},
+		{Path: "/srv/docker/immich/postgres", Kind: "folder", Stacks: []string{"immich"}, Size: 7.9e9, Disk: "/"},
+		{Path: "immich_model-cache", Kind: "volume", Stacks: []string{"immich"}, Size: 1.3e9, Disk: "/"},
+		{Path: "/path/to/data", Kind: "folder", Stacks: []string{"uptime-kuma"}, Size: 88e6, Disk: "/"},
+		{Path: "n8n_data", Kind: "volume", Stacks: []string{"n8n"}, Size: 24e6, Disk: "/"},
+		{Path: "old_wiki", Kind: "volume", Size: 12e6, Disk: "/"},
+	}
+}
+
+func (e *engine) demoShift(x Store, dest string) error {
+	return e.demoSteps("shift", []string{"Check there's room", "Copy it while your apps run", "Pause the apps that use it", "Copy the last changes", "Point your apps to it", "Start your apps"}, func(s *State) {
+		s.Shift = &Shift{Path: x.Path, Kind: x.Kind, Dest: dest, Old: x.Path, Size: x.Size, Stage: "done", Stacks: x.Stacks}
+	})
+}
+
+func (e *engine) demoTidy() error {
+	return e.demoSteps("tidy", []string{"Tidy up"}, func(s *State) {
+		for i, x := range s.Scan.Stores {
+			if x.Path == s.Shift.Path {
+				s.Scan.Stores[i].Disk = "/mnt/media"
+			}
+		}
+		s.Shift = nil
+	})
+}
+
+func (e *engine) demoSendStores(items []string) error {
+	return e.demoSteps("send", []string{"Check the other server", "Copy while your apps run", "Pause the apps that use it", "Copy the last changes", "Compare both servers", "Start your apps again"}, func(s *State) {
+		s.Sent = &Sent{Items: items, Host: "newbox"}
 	})
 }

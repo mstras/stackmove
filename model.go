@@ -40,6 +40,7 @@ type Container struct {
 	Devices  []string     `json:"devices,omitempty"`
 	GPU      bool         `json:"gpu,omitempty"`
 	DB       string       `json:"db,omitempty"`
+	Mounts   []string     `json:"mounts,omitempty"` // folders and volume names
 	Anon     []AnonVolume `json:"anon,omitempty"`
 	Networks []string     `json:"networks,omitempty"`
 }
@@ -71,6 +72,7 @@ type Volume struct {
 	Name    string            `json:"name"`
 	Source  string            `json:"source"`
 	Labels  map[string]string `json:"labels,omitempty"`
+	Device  string            `json:"device,omitempty"`  // the folder it was moved to, if any
 	Special bool              `json:"special,omitempty"` // needs a driver or options we don't copy
 }
 
@@ -95,7 +97,60 @@ type Scan struct {
 	Volumes  map[string]Volume  `json:"volumes"`
 	Networks map[string]Network `json:"networks"`
 	Issues   []Issue            `json:"issues"`
+	Units    []Place            `json:"units,omitempty"` // set when this came from a packed file
+	Stores   []Store            `json:"stores,omitempty"`
+	Disks    []Disk             `json:"disks,omitempty"`
 	At       time.Time          `json:"at"`
+}
+
+// Store is one folder or volume the storage tool can move.
+type Store struct {
+	Path   string   `json:"path"`
+	Kind   string   `json:"kind"`
+	Stacks []string `json:"stacks,omitempty"`
+	Size   int64    `json:"size"`
+	Disk   string   `json:"disk"`
+	Why    string   `json:"why,omitempty"` // why it can't move to another drive
+}
+
+type Disk struct {
+	Mount string `json:"mount"`
+	Free  int64  `json:"free"`
+	Total int64  `json:"total"`
+}
+
+// Pack describes a file made on this server.
+type Pack struct {
+	File   string `json:"file"`
+	Size   int64  `json:"size"`
+	Locked bool   `json:"locked"`
+	Off    bool   `json:"off"` // the apps were left off
+}
+
+// Opened describes a file being unpacked on this server.
+type Opened struct {
+	File   string    `json:"file"`
+	ID     string    `json:"id"`
+	Made   time.Time `json:"made"`
+	Locked bool      `json:"locked"`
+}
+
+// Shift is a folder or volume that moved, or is moving, to another drive.
+type Shift struct {
+	Path   string   `json:"path"`
+	Kind   string   `json:"kind"`
+	Dest   string   `json:"dest"`
+	Old    string   `json:"old"` // where the old copy is
+	Size   int64    `json:"size"`
+	Stage  string   `json:"stage"` // copying, pointing, done
+	Stacks []string `json:"stacks"`
+	Files  []string `json:"files,omitempty"` // compose files changed here
+}
+
+// Sent is a set of volumes or folders copied to another server.
+type Sent struct {
+	Items []string `json:"items"`
+	Host  string   `json:"host"`
 }
 
 type Target struct {
@@ -161,6 +216,7 @@ type Record struct {
 type State struct {
 	Version string            `json:"version"`
 	Demo    bool              `json:"demo"`
+	Task    string            `json:"task"`  // move, pack, unpack, storage; empty on the home page
 	Phase   string            `json:"phase"` // look, connect, choose, copy, switch, done
 	Scan    *Scan             `json:"scan"`
 	Target  *Target           `json:"target"`
@@ -176,6 +232,11 @@ type State struct {
 	Backups string            `json:"backups,omitempty"`
 	Job     *Job              `json:"job"`
 	Closed  bool              `json:"closed"`
+	Paused  []Stopped         `json:"paused,omitempty"` // apps stopped for a pack or a storage move
+	Pack    *Pack             `json:"pack,omitempty"`
+	Opened  *Opened           `json:"opened,omitempty"`
+	Shift   *Shift            `json:"shift,omitempty"`
+	Sent    *Sent             `json:"sent,omitempty"`
 }
 
 type store struct {
@@ -233,7 +294,7 @@ func (t *store) load() {
 	}
 	if j := t.s.Job; j != nil && j.Running {
 		j.Running = false
-		j.Error = "stackmove was closed while this was running. Nothing was deleted from the old server. You can start this step again."
+		j.Error = "stackmove was closed while this was running. Nothing was deleted. You can start this step again."
 		for i := range j.Steps {
 			if j.Steps[i].State == "doing" {
 				j.Steps[i].State = "fail"

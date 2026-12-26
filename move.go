@@ -49,15 +49,30 @@ func (s *State) toCopy() []Place {
 // preflight compares the plan with the new server. It only reads.
 func (e *engine) preflight(ctx context.Context, st *State) ([]Issue, error) {
 	r := e.remote(st)
+	iss, err := e.checkRoom(ctx, st, r, st.toCopy())
+	if err != nil {
+		return nil, err
+	}
+	more, err := e.checkApps(ctx, st, r)
+	return append(iss, more...), err
+}
+
+// ownList names the file on the new server that lists what stackmove put there.
+func (s *State) ownList() string {
+	if s.Opened != nil {
+		return remoteDir + "/units-" + s.Opened.ID
+	}
+	return remoteDir + "/units"
+}
+
+func (e *engine) checkRoom(ctx context.Context, st *State, r remote, units []Place) ([]Issue, error) {
 	iss := []Issue{}
 	add := func(level, stack, title, fix string) {
 		iss = append(iss, Issue{level, stack, title, fix})
 	}
-	units := st.toCopy()
-
 	// For each new folder: the disk it lands on, free space, and whether it already holds something.
 	var sh strings.Builder
-	sh.WriteString(`own=` + remoteDir + `/units
+	sh.WriteString(`own=` + st.ownList() + `
 probe() { p="$1"; while [ ! -e "$p" ]; do p=$(dirname "$p"); done
 set -- "$1" "$(df -PB1 "$p" | awk 'NR==2{print $4}')" "$(stat -c %d "$p")" "$(stat -c %d /)"
 s=empty; if [ -e "$1" ]; then if [ -d "$1" ]; then [ -n "$(ls -A "$1")" ] && s=full; else s=full; fi; fi
@@ -106,7 +121,7 @@ printf '%s|%s|%s|%s\n' "$(df -PB1 "$m" | awk 'NR==2{print $4}')" "$(stat -c %d "
 			}
 			add("block", "", what+" already has files in it on the new server", "stackmove won't overwrite them. Empty it, or choose a different folder.")
 		}
-		if u.Kind != "volume" && f[1] == f[2] {
+		if u.Kind != "volume" && f[1] == f[2] && !r.here() {
 			if d, err := local(ctx, "stat", "-c", "%d", u.Path); err == nil && strings.TrimSpace(d) != strings.TrimSpace(rootDev) && u.Size > 1<<30 {
 				add("warn", "", dst+" will be on the new server's main drive", "Here it's on a separate drive. If the new server has one for it, mount that drive before you copy.")
 			}
@@ -118,6 +133,14 @@ printf '%s|%s|%s|%s\n' "$(df -PB1 "$m" | awk 'NR==2{print $4}')" "$(stat -c %d "
 		}
 	}
 
+	return iss, nil
+}
+
+func (e *engine) checkApps(ctx context.Context, st *State, r remote) ([]Issue, error) {
+	iss := []Issue{}
+	add := func(level, stack, title, fix string) {
+		iss = append(iss, Issue{level, stack, title, fix})
+	}
 	// Ports, devices and container names.
 	var ports, devs, names []string
 	who := map[string]string{}
@@ -142,7 +165,7 @@ printf '%s|%s|%s|%s\n' "$(df -PB1 "$m" | awk 'NR==2{print $4}')" "$(stat -c %d "
 			}
 		}
 	}
-	out, err = r.run(ctx, `for d in `+qAll(devs)+`; do [ -e "$d" ] || echo "d$d"; done
+	out, err := r.run(ctx, `for d in `+qAll(devs)+`; do [ -e "$d" ] || echo "d$d"; done
 docker ps -a --format 'n{{.Names}} {{.Label "com.docker.compose.project"}}'
 if command -v ss >/dev/null; then ss -Hltn | awk '{n=split($4,a,":"); print "p" a[n] "/tcp"}'; ss -Hlun | awk '{n=split($4,a,":"); print "p" a[n] "/udp"}'; fi
 docker info -f 'r{{json .Runtimes}}'`)
@@ -233,7 +256,7 @@ func (e *engine) Copy() error {
 			return err
 		}
 		j.next()
-		if err := e.copyAll(ctx, &st, r, j, false); err != nil {
+		if err := e.copyAll(ctx, &st, r, j, st.toCopy(), false); err != nil {
 			return err
 		}
 		e.update(func(s *State) { s.Copied, s.Phase = time.Now(), "switch" })
@@ -273,34 +296,14 @@ func (e *engine) images(ctx context.Context, st *State, r remote, j *jobCtl) err
 		j.now("%s", i.name)
 		j.detail("%d of %d", n+1, len(list))
 		j.set(func(b *Job) { b.Pct = float64(n) * 100 / float64(len(list)) })
-		out, _ := local(ctx, "docker", "image", "inspect", i.id, "--format", "{{json .RepoDigests}}")
-		var digests []string
-		json.Unmarshal([]byte(out), &digests)
-		name := strings.SplitN(i.name, "@", 2)[0]
-		repo := name
-		if c := strings.LastIndex(repo, ":"); c > strings.LastIndex(repo, "/") {
-			repo = repo[:c]
-		}
-		pinned := strings.Contains(i.name, "@")
-		ok := false
-		for _, d := range digests {
-			if short(strings.SplitN(d, "@", 2)[0]) != short(repo) {
+		name, pinned := splitImage(i.name)
+		if d := digestOf(ctx, i.name, i.id); d != "" {
+			if _, err := r.run(ctx, pullExact(d, i.name)); err == nil {
 				continue
-			}
-			sh := "docker image inspect " + q(d) + " >/dev/null 2>&1 || docker pull -q " + q(d)
-			if !pinned {
-				sh = "{ " + sh + "; } && docker tag " + q(d) + " " + q(name)
-			}
-			if _, err := r.run(ctx, sh); err == nil {
-				ok = true
-				break
 			}
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-		}
-		if ok {
-			continue
 		}
 		// Built here, private, or gone from the registry: send it directly.
 		if out, err := r.run(ctx, "docker image inspect -f '{{.Id}}' "+q(i.name)); err == nil && strings.TrimSpace(out) == i.id {
@@ -312,6 +315,35 @@ func (e *engine) images(ctx context.Context, st *State, r remote, j *jobCtl) err
 		}
 	}
 	return nil
+}
+
+func splitImage(ref string) (name string, pinned bool) {
+	return strings.SplitN(ref, "@", 2)[0], strings.Contains(ref, "@")
+}
+
+// digestOf finds where exactly this image can be downloaded, if anywhere.
+func digestOf(ctx context.Context, ref, id string) string {
+	out, _ := local(ctx, "docker", "image", "inspect", id, "--format", "{{json .RepoDigests}}")
+	var digests []string
+	json.Unmarshal([]byte(out), &digests)
+	repo, _ := splitImage(ref)
+	if c := strings.LastIndex(repo, ":"); c > strings.LastIndex(repo, "/") {
+		repo = repo[:c]
+	}
+	for _, d := range digests {
+		if short(strings.SplitN(d, "@", 2)[0]) == short(repo) {
+			return d
+		}
+	}
+	return ""
+}
+
+func pullExact(digest, ref string) string {
+	sh := "docker image inspect " + q(digest) + " >/dev/null 2>&1 || docker pull -q " + q(digest)
+	if name, pinned := splitImage(ref); !pinned {
+		sh = "{ " + sh + "; } && docker tag " + q(digest) + " " + q(name)
+	}
+	return sh
 }
 
 func short(repo string) string {
@@ -353,10 +385,22 @@ func sendImage(ctx context.Context, r remote, ref, id, name string, pinned bool)
 	return err
 }
 
+func (s *State) own(line string) string {
+	f := s.ownList()
+	return "grep -qxF -- " + q(line) + " " + f + " 2>/dev/null || printf '%s\\n' " + q(line) + " >> " + f
+}
+
+func createVolume(v Volume) string {
+	sh := "docker volume create"
+	for k, x := range v.Labels {
+		sh += " --label " + q(k+"="+x)
+	}
+	return sh + " " + q(v.Name) + " >/dev/null"
+}
+
 // copyAll copies each folder and volume. The final pass runs with the apps
 // stopped, removes files that are gone here, and must finish without errors.
-func (e *engine) copyAll(ctx context.Context, st *State, r remote, j *jobCtl, final bool) error {
-	units := st.toCopy()
+func (e *engine) copyAll(ctx context.Context, st *State, r remote, j *jobCtl, units []Place, final bool) error {
 	left := map[string]int{}
 	var total, done int64
 	for _, u := range units {
@@ -377,9 +421,6 @@ func (e *engine) copyAll(ctx context.Context, st *State, r remote, j *jobCtl, fi
 		}
 	}
 	// Note what we own before writing, so a repeat knows these folders are ours.
-	own := func(line string) string {
-		return "grep -qxF -- " + q(line) + " " + remoteDir + "/units 2>/dev/null || printf '%s\\n' " + q(line) + " >> " + remoteDir + "/units"
-	}
 	if _, err := r.run(ctx, "mkdir -p -m 700 "+remoteDir); err != nil {
 		return err
 	}
@@ -387,11 +428,7 @@ func (e *engine) copyAll(ctx context.Context, st *State, r remote, j *jobCtl, fi
 		src, dst := sourceOf(st.Scan, u), mapPath(u.Path, st.Map)
 		label := u.Path
 		if u.Kind == "volume" {
-			sh := own("volume:"+u.Path) + "; docker volume create"
-			for k, v := range st.Scan.Volumes[u.Path].Labels {
-				sh += " --label " + q(k+"="+v)
-			}
-			if _, err := r.run(ctx, sh+" "+q(u.Path)+" >/dev/null"); err != nil {
+			if _, err := r.run(ctx, st.own("volume:"+u.Path)+"; "+createVolume(st.Scan.Volumes[u.Path])); err != nil {
 				return err
 			}
 			m, err := r.run(ctx, "docker volume inspect -f '{{.Mountpoint}}' "+q(u.Path))
@@ -399,7 +436,7 @@ func (e *engine) copyAll(ctx context.Context, st *State, r remote, j *jobCtl, fi
 				return err
 			}
 			dst, label = strings.TrimSpace(m), "Docker volume "+u.Path
-		} else if _, err := r.run(ctx, own(dst)+"; "+parents(src, dst)); err != nil {
+		} else if _, err := r.run(ctx, st.own(dst)+"; "+parents(src, dst)); err != nil {
 			return err
 		}
 		if !exists(src) {
@@ -504,11 +541,11 @@ func (e *engine) Switch() error {
 			return err
 		}
 		j.next()
-		if err := e.copyAll(ctx, &st, r, j, true); err != nil {
+		if err := e.copyAll(ctx, &st, r, j, st.toCopy(), true); err != nil {
 			return err
 		}
 		j.next()
-		if err := e.compare(ctx, &st, r, j); err != nil {
+		if err := e.compare(ctx, &st, r, j, st.toCopy()); err != nil {
 			return err
 		}
 		j.next()
@@ -520,22 +557,27 @@ func (e *engine) Switch() error {
 			return err
 		}
 		e.update(func(s *State) { s.Phase = "done" })
-		for i, s := range stacks {
-			j.now("%s", s.Name)
-			j.detail("%d of %d", i+1, len(stacks))
-			j.set(func(b *Job) { b.Pct = float64(i) * 100 / float64(len(stacks)) })
-			if err := e.startNew(ctx, &st, r, s); err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				j.where(s.Name, "failed", err.Error())
-				j.note("%s didn't start", s.Name)
-				continue
-			}
-			j.where(s.Name, "new", "")
-		}
-		return nil
+		return e.startEach(ctx, &st, r, stacks, j)
 	})
+}
+
+// startEach starts stacks in order. One that fails doesn't hold up the rest.
+func (e *engine) startEach(ctx context.Context, st *State, r remote, stacks []Stack, j *jobCtl) error {
+	for i, s := range stacks {
+		j.now("%s", s.Name)
+		j.detail("%d of %d", i+1, len(stacks))
+		j.set(func(b *Job) { b.Pct = float64(i) * 100 / float64(len(stacks)) })
+		if err := e.startNew(ctx, st, r, s); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			j.where(s.Name, "failed", err.Error())
+			j.note("%s didn't start", s.Name)
+			continue
+		}
+		j.where(s.Name, "new", "")
+	}
+	return nil
 }
 
 func (e *engine) skippedThere(ctx context.Context, st *State, r remote) error {
@@ -630,15 +672,26 @@ func (e *engine) stopOld(ctx context.Context, st *State, stacks []Stack, j *jobC
 			return fmt.Errorf("Can't save what roll back would need, so nothing was stopped: %w", err)
 		}
 	}
+	if err := stopAll(ctx, rec.Stopped, stacks, true); err != nil {
+		return err
+	}
+	for _, s := range stacks {
+		j.where(s.Name, "moving", "")
+	}
+	return nil
+}
+
+// stopAll stops apps together, then their databases, to keep the pause short.
+// off also stops Docker from bringing them back after a reboot.
+func stopAll(ctx context.Context, list []Stopped, stacks []Stack, off bool) error {
 	db := map[string]bool{}
 	for _, s := range stacks {
 		for _, c := range s.Containers {
 			db[c.ID] = c.DB != ""
 		}
 	}
-	// Apps stop together, then their databases, to keep the pause short.
 	var apps, dbs []string
-	for _, c := range rec.Stopped {
+	for _, c := range list {
 		if db[c.ID] {
 			dbs = append(dbs, c.ID)
 		} else {
@@ -649,22 +702,19 @@ func (e *engine) stopOld(ctx context.Context, st *State, stacks []Stack, j *jobC
 		if len(ids) == 0 {
 			continue
 		}
-		// Otherwise "restart: always" would bring them back after a reboot.
-		if _, err := local(ctx, "docker", append([]string{"update", "--restart=no"}, ids...)...); err != nil {
-			return err
+		if off {
+			if _, err := local(ctx, "docker", append([]string{"update", "--restart=no"}, ids...)...); err != nil {
+				return err
+			}
 		}
 		if _, err := local(ctx, "docker", append([]string{"stop"}, ids...)...); err != nil {
 			return err
 		}
 	}
-	for _, s := range stacks {
-		j.where(s.Name, "moving", "")
-	}
 	return nil
 }
 
-func (e *engine) compare(ctx context.Context, st *State, r remote, j *jobCtl) error {
-	units := st.toCopy()
+func (e *engine) compare(ctx context.Context, st *State, r remote, j *jobCtl, units []Place) error {
 	for n, u := range units {
 		j.now("%s", u.Path)
 		j.set(func(b *Job) { b.Pct = float64(n) * 100 / float64(len(units)) })
@@ -700,7 +750,11 @@ func (e *engine) rename(ctx context.Context, st *State, r remote, stacks []Stack
 	}
 	for _, s := range stacks {
 		files := append(append([]string{}, s.Files...), s.EnvFiles...)
-		ents, _ := os.ReadDir(s.Dir)
+		here := func(p string) string { return p }
+		if r.here() {
+			here = func(p string) string { return mapPath(p, st.Map) }
+		}
+		ents, _ := os.ReadDir(here(s.Dir))
 		for _, f := range ents {
 			p := path.Join(s.Dir, f.Name())
 			if f.Type().IsRegular() && !has(files, p) && (strings.HasSuffix(p, ".env") || strings.HasPrefix(f.Name(), ".env")) {
@@ -708,7 +762,7 @@ func (e *engine) rename(ctx context.Context, st *State, r remote, stacks []Stack
 			}
 		}
 		for _, f := range files {
-			b, err := os.ReadFile(f)
+			b, err := os.ReadFile(here(f))
 			if err != nil {
 				return err
 			}
@@ -853,6 +907,9 @@ func (e *engine) unnamed(ctx context.Context, st *State, r remote, s Stack) erro
 			if m = strings.TrimSpace(m); m == "" {
 				return fmt.Errorf("%s keeps data in an unnamed volume at %s, and the new server has no place for it.", c.Name, a.Target)
 			}
+			if r.here() && m == src {
+				continue
+			}
 			if _, err := r.rsync(ctx, src+"/", m+"/", []string{"--delete"}, nil); err != nil {
 				return err
 			}
@@ -904,7 +961,7 @@ func (e *engine) settle(ctx context.Context, r remote, s Stack) error {
 			if bad == "" {
 				bad = "Not every part of it started"
 			}
-			return errors.New(bad + ". Check its logs on the new server: sudo docker compose -p " + s.Name + " logs --tail 50")
+			return errors.New(bad + ". Check its logs: sudo docker compose -p " + s.Name + " logs --tail 50")
 		}
 		select {
 		case <-ctx.Done():
@@ -954,6 +1011,9 @@ func (e *engine) Rollback(force bool) error {
 	if st.Demo {
 		return e.demoRollback()
 	}
+	if st.Task == "unpack" {
+		return e.removeUnpacked()
+	}
 	return e.start("rollback", []string{"Stop your apps on the new server", "Start your apps here"}, func(ctx context.Context, j *jobCtl) error {
 		return e.rollback(ctx, j, force)
 	})
@@ -966,12 +1026,8 @@ func (e *engine) rollback(ctx context.Context, j *jobCtl, force bool) error {
 		j.detail("Skipped")
 	} else {
 		r := e.remote(&st)
-		sh := "ids="
-		for _, n := range st.Record.Started {
-			sh += `"$ids "$(docker ps -aq --filter ` + q("label="+lbl+"project="+n) + `)`
-		}
-		if _, err := r.run(ctx, sh+`; [ -z "$(echo $ids)" ] || { docker update --restart=no $ids && docker stop $ids && docker rm $ids; } >/dev/null`); err != nil {
-			return fmt.Errorf("Couldn't stop your apps on the new server: %w", connectError(st.Target.Host, err))
+		if err := removeStacks(ctx, r, st.Record.Started); err != nil {
+			return fmt.Errorf("Couldn't stop your apps there: %w", connectError(st.Target.Host, err))
 		}
 	}
 	j.next()
@@ -1013,4 +1069,13 @@ func (e *engine) rollback(ctx context.Context, j *jobCtl, force bool) error {
 	}
 	e.update(func(s *State) { s.Record, s.Phase = nil, "switch" })
 	return nil
+}
+
+func removeStacks(ctx context.Context, r remote, names []string) error {
+	sh := "ids="
+	for _, n := range names {
+		sh += `"$ids "$(docker ps -aq --filter ` + q("label="+lbl+"project="+n) + `)`
+	}
+	_, err := r.run(ctx, sh+`; [ -z "$(echo $ids)" ] || { docker update --restart=no $ids && docker stop $ids && docker rm $ids; } >/dev/null`)
+	return err
 }

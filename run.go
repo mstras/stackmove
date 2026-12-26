@@ -84,12 +84,14 @@ func qAll(a []string) string {
 	return strings.Join(out, " ")
 }
 
-// remote runs commands on the new server over SSH.
+// remote runs commands on the new server over SSH, or here when host is empty.
 type remote struct {
 	host string
 	port int
 	dir  string // holds the key and known hosts
 }
+
+func (r remote) here() bool { return r.host == "" }
 
 func (r remote) opts() []string {
 	return []string{
@@ -104,6 +106,9 @@ func (r remote) opts() []string {
 }
 
 func (r remote) cmd(ctx context.Context, script string) *exec.Cmd {
+	if r.here() {
+		return command(ctx, "sh", "-c", script)
+	}
 	return command(ctx, "ssh", append(r.opts(), "root@"+r.host, "LC_ALL=C sh -c "+q(script))...)
 }
 
@@ -116,10 +121,13 @@ func (r remote) send(ctx context.Context, script string, in io.Reader) (string, 
 	var o, e bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = in, &o, &e
 	err := c.Run()
-	return o.String(), wrap(ctx, "The new server", err, e.String())
+	return o.String(), wrap(ctx, "The command", err, e.String())
 }
 
 func (r remote) close() {
+	if r.here() {
+		return
+	}
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
 	command(ctx, "ssh", append(r.opts(), "-O", "exit", "root@"+r.host)...).Run()
@@ -136,7 +144,11 @@ func (r remote) rsync(ctx context.Context, src, dst string, extra []string, prog
 	if progress != nil {
 		args = append(args, "--info=progress2", "--no-inc-recursive")
 	}
-	args = append(args, "--", src, "root@"+host+":"+dst)
+	if r.here() {
+		args = append(args, "--", src, dst)
+	} else {
+		args = append(args, "--", src, "root@"+host+":"+dst)
+	}
 	c := command(ctx, "rsync", args...)
 	var out, e bytes.Buffer
 	c.Stderr = &e

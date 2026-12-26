@@ -185,6 +185,7 @@ func doScan(ctx context.Context) (*Scan, error) {
 		p.Size = -1
 		p.Network = p.Kind != "volume" && onNetwork(p.Path, netfs)
 	}
+	sc.Stores, sc.Disks = stores(sc, all)
 	order := map[string]int{"block": 0, "warn": 1, "note": 2}
 	sort.SliceStable(sc.Issues, func(i, j int) bool {
 		a, b := sc.Issues[i], sc.Issues[j]
@@ -226,6 +227,11 @@ func (s *Stack) addContainer(c inspected, name string, sc *Scan) {
 		}
 	}
 	for _, m := range c.Mounts {
+		if m.Type == "volume" {
+			k.Mounts = append(k.Mounts, m.Name)
+		} else if m.Type == "bind" {
+			k.Mounts = append(k.Mounts, m.Source)
+		}
 		switch m.Type {
 		case "bind":
 			if !isSystem(m.Source) && !has(s.Binds, m.Source) {
@@ -469,7 +475,12 @@ func scanVolumes(ctx context.Context, sc *Scan) error {
 		return err
 	}
 	for _, v := range vs {
-		sc.Volumes[v.Name] = Volume{Name: v.Name, Source: v.Mountpoint, Labels: v.Labels, Special: v.Driver != "local" || len(v.Options) > 0}
+		x := Volume{Name: v.Name, Source: v.Mountpoint, Labels: v.Labels, Special: v.Driver != "local" || len(v.Options) > 0}
+		// A volume that stackmove put on another drive is a plain folder there.
+		if o := v.Options; v.Driver == "local" && len(o) == 3 && o["type"] == "none" && o["o"] == "bind" && strings.HasPrefix(o["device"], "/") {
+			x.Source, x.Device, x.Special = o["device"], o["device"], false
+		}
+		sc.Volumes[v.Name] = x
 	}
 	return nil
 }
@@ -580,6 +591,18 @@ func mentions(s, ip string) bool {
 // places lists everything that has to be copied for the chosen stacks.
 // A nil pick means every stack.
 func places(sc *Scan, pick map[string]bool) []Place {
+	if sc.Units != nil {
+		var out []Place
+		for _, u := range sc.Units {
+			for _, s := range u.Stacks {
+				if pick == nil || pick[s] {
+					out = append(out, u)
+					break
+				}
+			}
+		}
+		return out
+	}
 	var paths []string
 	vols := map[string][]string{}
 	owners := map[string][]string{}

@@ -16,13 +16,12 @@ import (
 	"time"
 )
 
-const usage = `stackmove moves your Docker Compose stacks and their data to a new server.
-
-Run it on the old server:
+const usage = `stackmove moves your Docker Compose stacks and their data to a new server,
+packs them into one file, or moves their storage to another drive.
 
   sudo stackmove              open the step-by-step page in a browser
   sudo stackmove scan         list what would move (add --json for everything)
-  sudo stackmove rollback     start your apps on the old server again
+  sudo stackmove rollback     after a move, start your apps on the old server again
   stackmove --demo            try the page with sample data; touches nothing
   stackmove version
 
@@ -126,6 +125,7 @@ func serve(e *engine, listen string) error {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 	srv := newServer(e.handler(key))
 	go srv.Serve(l)
+	e.Recover()
 	var asked time.Time
 	for s := range sig {
 		if s == syscall.SIGHUP || s == syscall.SIGPIPE {

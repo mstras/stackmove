@@ -17,7 +17,8 @@ import (
 
 type engine struct {
 	store
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	password string // for the opened file; never saved
 }
 
 var version = "dev"
@@ -37,6 +38,9 @@ func newEngine(dir string, demo bool) (*engine, error) {
 	e.s.Version, e.s.Demo = version, demo
 	if e.s.Phase == "" {
 		e.reset()
+	}
+	if e.s.Task == "" && e.s.Scan != nil { // saved by 0.1.0
+		e.s.Task = "move"
 	}
 	if demo {
 		e.s.Setup = "sudo sh -c 'mkdir -p -m 700 /root/.ssh; echo \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoKeyDemoKeyDemoKeyDemoKeyDemoKeyDemoKeyD stackmove-demo\" >> /root/.ssh/authorized_keys; chmod 600 /root/.ssh/authorized_keys'"
@@ -75,7 +79,12 @@ func (e *engine) ensureKey() error {
 	return nil
 }
 
-func (e *engine) remote(s *State) remote { return remote{s.Target.Host, s.Target.Port, e.dir} }
+func (e *engine) remote(s *State) remote {
+	if s.Task == "unpack" {
+		return remote{}
+	}
+	return remote{s.Target.Host, s.Target.Port, e.dir}
+}
 
 var errBusy = errors.New("Something is already running. Wait for it to finish, or stop it first.")
 
@@ -88,7 +97,7 @@ func (e *engine) start(kind string, steps []string, f func(ctx context.Context, 
 	}
 	if e.s.Closed {
 		e.mu.Unlock()
-		return errors.New("This move is finished. Start a new one first.")
+		return errors.New("This is finished. Start again from the first page.")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	job := &Job{Kind: kind, Running: true, Started: time.Now()}
@@ -157,6 +166,8 @@ func (j *jobCtl) where(st, state, note string) {
 	j.e.update(func(s *State) { s.Where[st] = Where{state, note} })
 }
 
+func (e *engine) task() string { e.mu.Lock(); defer e.mu.Unlock(); return e.s.Task }
+
 func (e *engine) phase() string { e.mu.Lock(); defer e.mu.Unlock(); return e.s.Phase }
 
 func (e *engine) moved() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.s.Record != nil }
@@ -177,6 +188,9 @@ func (e *engine) Scan() error {
 		}
 		e.useScan(sc)
 		j.next()
+		if e.task() == "storage" {
+			return e.measureStores(ctx, sc, j)
+		}
 		for i, p := range sc.Places {
 			j.now("%s", p.Path)
 			n := measure(ctx, sourceOf(sc, p))
@@ -272,6 +286,9 @@ func (e *engine) Connect(host string, port int) error {
 	if e.moved() {
 		return errors.New("Your apps have already moved, so the new server can't be changed now.")
 	}
+	if t := e.task(); t == "pack" || t == "unpack" {
+		return errors.New("That isn't needed here.")
+	}
 	if e.phase() == "look" && !e.hasScan() {
 		return errors.New("Scan this server first.")
 	}
@@ -325,13 +342,15 @@ echo "docker=$(docker version --format '{{.Server.Arch}}' 2>/dev/null)"; docker 
 		}
 		t.Ready = len(t.Problems) == 0
 		e.update(func(s *State) {
-			if t.Ready && s.Scan.Arch != t.Arch {
+			if t.Ready && s.Task != "storage" && s.Scan.Arch != t.Arch {
 				t.Ready = false
 				t.Problems = append(t.Problems, Issue{Level: "block", Title: fmt.Sprintf("The new server has a different kind of processor (%s, not %s)", t.Arch, s.Scan.Arch), Fix: "stackmove copies your exact app versions, so both servers need the same kind."})
 			}
 			s.Target, s.Checks = t, nil
 			s.Copied = time.Time{}
-			if t.Ready {
+			if t.Ready && s.Task == "storage" {
+				s.Phase = "send"
+			} else if t.Ready {
 				s.Phase = "choose"
 			} else {
 				s.Phase = "connect"
@@ -377,6 +396,9 @@ func (e *engine) Plan(picked map[string]bool, m map[string]string, skip map[stri
 	st := e.copyState()
 	if st.Scan == nil || st.Target == nil || !st.Target.Ready {
 		return errors.New("Connect to the new server first.")
+	}
+	if st.Task == "pack" || st.Task == "storage" {
+		return errors.New("That isn't needed here.")
 	}
 	clean := map[string]string{}
 	for _, g := range st.Groups {
@@ -478,12 +500,15 @@ func (e *engine) Goto(p string) error {
 	if e.s.Record != nil {
 		return errors.New("Your apps have already moved. Roll back first if you want to change the plan.")
 	}
-	ok := map[string]bool{"look": true, "connect": e.s.Scan != nil, "choose": e.s.Target != nil && e.s.Target.Ready,
+	ok := map[string]bool{"look": true, "connect": e.s.Scan != nil, "send": e.s.Task == "storage" && e.s.Target != nil && e.s.Target.Ready, "choose": e.s.Target != nil && e.s.Target.Ready,
 		"copy": e.s.Checks != nil && !blocked(e.s.Checks), "switch": !e.s.Copied.IsZero()}
 	if !ok[p] {
 		return errors.New("Finish the earlier steps first.")
 	}
 	e.s.Phase = p
+	if p == "send" {
+		e.s.Sent = nil
+	}
 	if j := e.s.Job; j != nil && j.Error != "" {
 		e.s.Job = nil
 	}
@@ -502,12 +527,12 @@ func (e *engine) Cancel() {
 func (e *engine) Finish() error {
 	st := e.copyState()
 	if st.Phase != "done" {
-		return errors.New("The move isn't finished yet.")
+		return errors.New("This isn't finished yet.")
 	}
 	if st.Job != nil && st.Job.Running {
 		return errBusy
 	}
-	if !st.Demo {
+	if !st.Demo && st.Task != "unpack" {
 		id, _ := os.ReadFile(filepath.Join(e.dir, "id"))
 		ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
 		defer stop()
@@ -517,24 +542,66 @@ func (e *engine) Finish() error {
 		}
 		r.close()
 	}
+	if st.Task == "unpack" && !st.Demo {
+		os.RemoveAll(filepath.Join(e.dir, "unnamed")) // already in place in the apps
+	}
 	e.update(func(s *State) { s.Closed = true })
 	return e.save()
 }
 
-// Restart forgets a closed or unstarted move, keeping database backups.
-func (e *engine) Restart() error {
+// Home goes back to the first page, keeping database backups.
+func (e *engine) Home() error {
 	e.mu.Lock()
 	if e.s.Job != nil && e.s.Job.Running {
 		e.mu.Unlock()
 		return errBusy
 	}
-	if e.s.Record != nil && !e.s.Closed {
+	if err := e.s.unfinished(); err != nil {
 		e.mu.Unlock()
-		return errors.New("Finish this move or roll it back first.")
+		return err
 	}
-	n := State{Version: e.s.Version, Demo: e.s.Demo, Setup: e.s.Setup}
-	e.s = n
+	e.s = State{Version: e.s.Version, Demo: e.s.Demo, Setup: e.s.Setup}
 	e.reset()
 	e.mu.Unlock()
 	return e.save()
+}
+
+// unfinished says why the current task can't be dropped yet.
+func (s *State) unfinished() error {
+	switch {
+	case s.Record != nil && !s.Closed && s.Task == "unpack":
+		return errors.New("Finish unpacking first, or remove the apps again.")
+	case s.Record != nil && !s.Closed:
+		return errors.New("Finish this move or roll it back first.")
+	case len(s.Paused) > 0:
+		return errors.New("Some apps are off. Start them again first.")
+	case s.Shift != nil && s.Shift.Stage != "done":
+		return errors.New("Finish moving " + s.Shift.Path + " first.")
+	}
+	return nil
+}
+
+// Recover puts apps back on if stackmove was closed while they were paused.
+func (e *engine) Recover() {
+	st := e.copyState()
+	if st.Shift != nil && st.Shift.Stage != "done" {
+		e.Unshift()
+	} else if len(st.Paused) > 0 && (st.Pack == nil || !st.Pack.Off) {
+		e.Resume()
+	}
+}
+
+// Begin picks a task on the first page.
+func (e *engine) Begin(task string) error {
+	if task != "move" && task != "pack" && task != "unpack" && task != "storage" {
+		return errors.New("Pick something to do first.")
+	}
+	if err := e.Home(); err != nil {
+		return err
+	}
+	e.update(func(s *State) { s.Task = task })
+	if task == "unpack" {
+		return e.save()
+	}
+	return e.Scan()
 }

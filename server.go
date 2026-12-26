@@ -100,7 +100,54 @@ func (e *engine) handler(key string) http.Handler {
 		return e.Rollback(b.Force)
 	})
 	post("finish", func(*http.Request) error { return e.Finish() })
-	post("restart", func(*http.Request) error { return e.Restart() })
+	post("home", func(*http.Request) error { return e.Home() })
+	post("begin", func(r *http.Request) error {
+		var b struct{ Task string }
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.Begin(b.Task)
+	})
+	post("pack", func(r *http.Request) error {
+		var b PackOptions
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.Pack(b)
+	})
+	post("open", func(r *http.Request) error {
+		var b struct{ File, Password string }
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.Open(b.File, b.Password)
+	})
+	post("unpack", func(*http.Request) error { return e.Unpack() })
+	post("resume", func(*http.Request) error { return e.Resume() })
+	post("shift", func(r *http.Request) error {
+		var b struct{ Path, Dest string }
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.Shift(b.Path, b.Dest)
+	})
+	post("unshift", func(*http.Request) error { return e.Unshift() })
+	post("tidy", func(r *http.Request) error {
+		var b struct{ Delete bool }
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.Tidy(b.Delete)
+	})
+	post("send", func(r *http.Request) error {
+		var b struct{ Items []string }
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.Send(b.Items)
+	})
+	mux.HandleFunc("GET /api/file", e.download)
+	mux.HandleFunc("POST /api/upload", e.upload)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

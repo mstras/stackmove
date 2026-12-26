@@ -7,7 +7,9 @@ Move your Docker Compose stacks, with all of their data, to a new server.
 
 stackmove finds every stack and everything it stores, copies it while your apps keep running, then switches over when you say so. If something goes wrong, one button starts everything on the old server again.
 
-It's one file with a step-by-step page. There is nothing to set up on the new server except Docker, rsync and one pasted line.
+It can also pack everything into one file to carry across, or move a volume to a bigger drive.
+
+It's one program with a step-by-step page. There is nothing to set up on the new server except Docker, rsync and one pasted line.
 
 ![stackmove on a desktop and a phone, with half the stacks moved to the new server](docs/overview.png)
 
@@ -27,7 +29,18 @@ Use `stackmove-linux-arm64` on a Raspberry Pi or other ARM server. Open the link
 
 To see it first without touching anything, run `./stackmove --demo`. To build it yourself, install Go and run `go build .` in this folder.
 
-## The five steps
+## What you can do
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/start-dark.png">
+  <img src="docs/start-light.png" alt="The first page: move to a new server, pack into one file, unpack a file here, or move storage">
+</picture>
+
+- **[Move to a new server](#move-to-a-new-server)** when both servers are on
+- **[Pack into one file, and unpack it](#pack-into-one-file)** when they can't reach each other, or as a backup
+- **[Move storage](#move-storage)** when a drive fills up
+
+## Move to a new server
 
 These screenshots use sample data.
 
@@ -87,6 +100,41 @@ Then check a few apps, and either finish or go back.
 
 ![Four stackmove pages on a phone, in light and dark mode](docs/phone.png)
 
+## Pack into one file
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/packed-dark.png">
+  <img src="docs/packed-light.png" alt="14 stacks packed into one 61 GB file">
+</picture>
+
+1. On the old server, choose **Pack into one file**. Save it to a USB drive, or download it from the page.
+2. On the new server, run stackmove and choose **Unpack a file here**. You can pick stacks and rename folders, as in a normal move.
+
+- **Set a password.** The file contains everything, including your apps' passwords. There's no way to open a locked file without it.
+- **Each app is off only while its own data is packed.** Tick "Leave the apps off afterwards" if you're moving for good.
+- **The file is checked** after packing and again while unpacking. If it's damaged, nothing starts.
+- **It's an ordinary `.tar.gz`,** which you can open without stackmove unless it's locked. A `.zip` or `.rar` would lose file owners and permissions.
+- FAT32 drives can't hold files over 4 GB. Use exFAT or ext4.
+
+## Move storage
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/storage-dark.png">
+  <img src="docs/storage-light.png" alt="A list of folders and volumes by size, with one picked to move to another drive">
+</picture>
+
+Pick a Docker volume or folder and a drive with more room. stackmove copies it while your apps run, pauses them for the last changes, and starts them from the new place.
+
+- **Volumes keep their name,** so your compose file doesn't change. Docker is told that the volume's files are now on the other drive.
+- **For folders, your compose file is updated,** and the original is kept next to it, ending in `.before-stackmove`.
+- **The old copy stays** until you've checked your apps and press **Delete the old copy**.
+- **If it's interrupted or an app doesn't start,** everything goes back to the old place.
+- The new drive needs a Linux format such as ext4.
+
+You can also pick several and copy them to another server. Only the data goes, not the apps, and the originals stay.
+
+If you later delete a moved volume in Docker, Compose makes a new, empty one in Docker's own folder. Your data is still on the drive.
+
 ## What it moves
 
 - Compose files, `.env` files and every folder your containers use, wherever it is
@@ -98,7 +146,7 @@ Then check a few apps, and either finish or go back.
 
 ## Your compose files
 
-The files on your old server are never changed. stackmove works on the copies.
+When you move to a new server, the files on your old server are never changed. stackmove works on the copies.
 
 1. **It finds them** where Docker says they are. If Dockhand or Portainer recorded a path inside its own container, stackmove traces it back to the real folder.
 2. **It checks them against what's running.** A stack is held back, with the reason, if its file is missing, points to different data than the running app, or relies on settings that aren't saved in a file.
@@ -116,7 +164,7 @@ Image tags such as `latest` stay as written. The new server gets the version you
 
 ## How it protects your data
 
-- **Nothing is ever deleted from the old server.** Its containers are stopped, not removed.
+- **Moving never deletes anything from the old server.** Its containers are stopped, not removed. The only thing stackmove deletes is an old copy after a storage move, when you tell it to.
 - **It won't overwrite files it didn't put there.** If a folder on the new server already has something in it, it stops and tells you.
 - **It checks before it stops anything:** free space, ports, devices, container names and missing drives.
 - **Data is copied with the apps off,** then both servers are compared. Apps only start if everything matches.
@@ -154,7 +202,7 @@ stackmove tells you when it finds one of these, except for files saved only insi
 - The page can control both servers as root, so it only opens with the private link printed in your terminal. The link changes each time.
 - It uses plain HTTP on your own network. On a server with a public address, it only listens locally and prints an SSH command to reach it. Use `--listen 127.0.0.1:7766` to do that anywhere.
 - stackmove makes an SSH key just for the move. **Finish the move** removes it from the new server.
-- It never shows or logs passwords from your stacks. The backups and copied files do contain them, and only root can read the backups.
+- It never shows or logs passwords from your stacks. The backups, copied files and packed files do contain them. Only root can read the backups, and you can lock a packed file with a password.
 
 ## Options
 
