@@ -167,6 +167,6 @@ stackmove tells you when it finds one of these, except for files saved only insi
 | `--listen 0.0.0.0:7766` | Address and port for the page |
 | `--data /var/lib/stackmove` | Where it keeps its key, progress and backups |
 
-## Credits
+## License
 
-The fonts are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE) © 2026 Michael Strasser. The fonts have their own license, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
