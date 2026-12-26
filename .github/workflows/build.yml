@@ -1,7 +1,7 @@
 name: Build
 
 # Every push is tested and built. Pushing a tag such as v0.1.0 also publishes a
-# release with the binaries attached.
+# release with the binaries attached and docs/releases/<tag>.md as its notes.
 on:
   push:
     branches: [main]
@@ -36,4 +36,4 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           test "$GITHUB_REF_NAME" = "v$(tr -d ' \n' < VERSION)" || { echo "::error::the tag and VERSION don't match"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --notes-file "docs/releases/$GITHUB_REF_NAME.md"
