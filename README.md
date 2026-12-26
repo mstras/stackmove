@@ -7,7 +7,7 @@ Move your Docker Compose stacks, with all of their data, to a new server.
 
 stackmove finds every stack and everything it stores, copies it while your apps keep running, then switches over when you say so. If something goes wrong, one button starts everything on the old server again.
 
-It can also pack everything into one file to carry across, or move a volume to a bigger drive.
+It can also pack everything into one file to carry across, move a volume to a bigger drive, and clear out what you don't use.
 
 It's one program with a step-by-step page. There is nothing to set up on the new server except Docker, rsync and one pasted line.
 
@@ -33,12 +33,13 @@ To see it first without touching anything, run `./stackmove --demo`. To build it
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/start-dark.png">
-  <img src="docs/start-light.png" alt="The first page: move to a new server, pack into one file, unpack a file here, or move storage">
+  <img src="docs/start-light.png" alt="The first page: move to a new server, pack into one file, unpack a file here, move storage, or clear out what you don't use">
 </picture>
 
 - **[Move to a new server](#move-to-a-new-server)** when both servers are on
 - **[Pack into one file, and unpack it](#pack-into-one-file)** when they can't reach each other, or as a backup
 - **[Move storage](#move-storage)** when a drive fills up
+- **[Clear out what you don't use](#clear-out-what-you-dont-use)** before a move, or to free up space
 
 ## Move to a new server
 
@@ -135,6 +136,19 @@ You can also pick several and copy them to another server. Only the data goes, n
 
 If you later delete a moved volume in Docker, Compose makes a new, empty one in Docker's own folder. Your data is still on the drive.
 
+## Clear out what you don't use
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/declutter-dark.png">
+  <img src="docs/declutter-light.png" alt="Unused folders, volumes and images, with sizes, ready to delete">
+</picture>
+
+Lists images, volumes and folders that no container uses, running or stopped. You pick what to delete.
+
+- **Nothing is ticked for you.** Folders and volumes are listed apart from images, because they can hold data.
+- **Everything is checked again** just before it's deleted. Anything that has come into use is kept.
+- **Folders** are listed only when they sit next to your stacks' folders. stackmove can't tell whether something outside Docker uses them.
+
 ## What it moves
 
 - Compose files, `.env` files and every folder your containers use, wherever it is
@@ -162,9 +176,20 @@ When you move to a new server, the files on your old server are never changed. s
 
 Image tags such as `latest` stay as written. The new server gets the version you run today, and updates when you next pull. Paths and addresses inside an app's own settings aren't changed.
 
+## Settings that aren't in a file
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/held-dark.png">
+  <img src="docs/held-light.png" alt="A stack that is held back, with a button to save its settings">
+</picture>
+
+Tools such as Portainer and Dockhand can keep a stack's settings to themselves. stackmove holds these stacks back, because the app would start without them on the new server.
+
+Press **Save its settings**, and stackmove reads them from the running app and writes them to the stack's `.env` file. It shows you the names first, reads the result back through Docker Compose, and undoes the change if anything would come out differently. Your apps aren't restarted.
+
 ## How it protects your data
 
-- **Moving never deletes anything from the old server.** Its containers are stopped, not removed. The only thing stackmove deletes is an old copy after a storage move, when you tell it to.
+- **Moving never deletes anything from the old server.** Its containers are stopped, not removed. stackmove only deletes things you pick yourself: an old copy after a storage move, or items you clear out.
 - **It won't overwrite files it didn't put there.** If a folder on the new server already has something in it, it stops and tells you.
 - **It checks before it stops anything:** free space, ports, devices, container names and missing drives.
 - **Data is copied with the apps off,** then both servers are compared. Apps only start if everything matches.
@@ -187,10 +212,10 @@ Your apps stop on the new server and start on the old one with their original se
 - Containers started with `docker run`, and Docker Swarm services
 - Moves between different processor types, such as Intel to ARM
 - Volumes that use network storage or special drivers, and macvlan or ipvlan networks
-- Files saved inside a container but outside any folder or volume
+- Files saved inside a container but outside any folder or volume. The scan warns you about databases and common data folders, but it can miss unusual ones
 - Changing the new server's IP address. The last page tells you when to do it
 
-stackmove tells you when it finds one of these, except for files saved only inside a container.
+stackmove tells you when it finds one of these.
 
 ## Good to know
 

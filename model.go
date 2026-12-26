@@ -15,6 +15,8 @@ type Issue struct {
 	Stack string `json:"stack,omitempty"`
 	Title string `json:"title"`
 	Fix   string `json:"fix,omitempty"`
+	// Action is something stackmove can do about it: "save" writes settings to a file.
+	Action string `json:"action,omitempty"`
 }
 
 type Mount struct {
@@ -40,7 +42,8 @@ type Container struct {
 	Devices  []string     `json:"devices,omitempty"`
 	GPU      bool         `json:"gpu,omitempty"`
 	DB       string       `json:"db,omitempty"`
-	Mounts   []string     `json:"mounts,omitempty"` // folders and volume names
+	Mounts   []string     `json:"mounts,omitempty"`  // folders and volume names
+	Targets  []string     `json:"targets,omitempty"` // where they appear inside
 	Anon     []AnonVolume `json:"anon,omitempty"`
 	Networks []string     `json:"networks,omitempty"`
 }
@@ -58,6 +61,7 @@ type Stack struct {
 	Suggested  bool        `json:"suggested"`
 	Last       bool        `json:"last,omitempty"` // tunnels and proxies start last
 	After      []string    `json:"after,omitempty"`
+	Missing    []string    `json:"missing,omitempty"` // variables stackmove can save to a file
 }
 
 type Place struct {
@@ -216,7 +220,7 @@ type Record struct {
 type State struct {
 	Version string            `json:"version"`
 	Demo    bool              `json:"demo"`
-	Task    string            `json:"task"`  // move, pack, unpack, storage; empty on the home page
+	Task    string            `json:"task"`  // move, pack, unpack, storage, declutter; empty on the home page
 	Phase   string            `json:"phase"` // look, connect, choose, copy, switch, done
 	Scan    *Scan             `json:"scan"`
 	Target  *Target           `json:"target"`
@@ -237,6 +241,16 @@ type State struct {
 	Opened  *Opened           `json:"opened,omitempty"`
 	Shift   *Shift            `json:"shift,omitempty"`
 	Sent    *Sent             `json:"sent,omitempty"`
+	Saved   *Saved            `json:"saved,omitempty"`
+	Junk    []Junk            `json:"junk"`
+	Looked  bool              `json:"looked,omitempty"`
+	Cleared *Cleared          `json:"cleared,omitempty"`
+}
+
+// Saved says where a stack's settings were just written.
+type Saved struct {
+	Stack string `json:"stack"`
+	File  string `json:"file"`
 }
 
 type store struct {

@@ -17,7 +17,8 @@ import (
 )
 
 const usage = `stackmove moves your Docker Compose stacks and their data to a new server,
-packs them into one file, or moves their storage to another drive.
+packs them into one file, moves their storage to another drive, and clears out
+what you don't use.
 
   sudo stackmove              open the step-by-step page in a browser
   sudo stackmove scan         list what would move (add --json for everything)
@@ -183,6 +184,11 @@ func printScan(asJSON bool) error {
 	}
 	for i, p := range sc.Places {
 		sc.Places[i].Size = measure(ctx, sourceOf(sc, p))
+	}
+	e := &engine{}
+	e.s.Scan, e.s.Job = sc, &Job{}
+	if err := e.lookInside(ctx, sc, &jobCtl{e: e}); err != nil {
+		return err
 	}
 	if asJSON {
 		for n, v := range sc.Volumes {

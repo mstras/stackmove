@@ -50,7 +50,11 @@ func demoServer() *Scan {
 		}
 		sc.Stacks = append(sc.Stacks, s)
 	}
+	h := &sc.Stacks[5]
+	h.Movable, h.Suggested, h.Missing = false, false, []string{"HOMEPAGE_VAR_KEY"}
 	sc.Issues = []Issue{
+		{Level: "warn", Stack: "homepage", Title: "Some of its settings aren't saved in a file: HOMEPAGE_VAR_KEY", Fix: "They were probably entered in Portainer, Dockhand or a terminal. stackmove can read them from the running app and save them in /srv/docker/homepage/.env.", Action: "save"},
+		{Level: "warn", Stack: "actual", Title: "actual-server has files saved only inside the container: /data/account.sqlite", Fix: "These aren't copied, and updating the app deletes them too. If they matter, add a volume line for /data to its compose file, and copy the files out first with docker cp."},
 		{Level: "note", Stack: "uptime-kuma", Title: "Its data is in /path/to/data", Fix: "That looks like a placeholder from a sample file. It still gets copied, and you can rename it on the way."},
 		{Level: "note", Title: "These have this server's address (192.168.1.20) in their settings: homepage, paperless", Fix: "Give the new server the same address after the move and they need no changes."},
 	}
@@ -77,7 +81,38 @@ func nap(ctx context.Context, d time.Duration) error {
 	}
 }
 
+var demoJunk = []Junk{
+	{ID: "/srv/docker/wiki-old", Kind: "folder", Name: "/srv/docker/wiki-old", Note: "It has a compose file, for a stack that isn't set up now", Size: 2.3e9},
+	{ID: "old_wiki", Kind: "volume", Name: "old_wiki", Note: "Made for the stack wiki", Size: 12e6},
+	{ID: "a", Kind: "image", Name: "immich-app/immich-machine-learning, an old version", Note: "Made 5 weeks ago", Size: 6.1e9},
+	{ID: "b", Kind: "image", Name: "ollama/ollama:0.12.3", Note: "Made 3 months ago", Size: 3.4e9},
+	{ID: "c", Kind: "image", Name: "jellyfin/jellyfin:10.10.6", Note: "Made 8 months ago", Size: 1.2e9},
+	{ID: "d", Kind: "image", Name: "requarks/wiki:2", Note: "Made 11 months ago", Size: 640e6},
+	{ID: "cache", Kind: "cache", Name: "Build cache", Note: "Leftovers from building images here", Size: 890e6},
+}
+
+func (e *engine) demoClear(ids []string) error {
+	return e.demoSteps("clear", []string{"Check nothing started using them", "Delete them", "Look again"}, func(s *State) {
+		c := &Cleared{}
+		var keep []Junk
+		for _, x := range s.Junk {
+			if has(ids, x.ID) {
+				c.Count++
+				c.Freed += x.Size
+			} else {
+				keep = append(keep, x)
+			}
+		}
+		s.Junk, s.Cleared = keep, c
+	})
+}
+
 func (e *engine) demoScan() error {
+	if e.task() == "declutter" {
+		return e.demoSteps("junk", []string{"Look for things you don't use"}, func(s *State) {
+			s.Junk, s.Looked = append([]Junk{}, demoJunk...), true
+		})
+	}
 	return e.start("scan", []string{"Look at this server", "Measure your data"}, func(ctx context.Context, j *jobCtl) error {
 		j.next()
 		if err := nap(ctx, 700*time.Millisecond); err != nil {
@@ -322,7 +357,7 @@ func (e *engine) demoOpen() error {
 			return err
 		}
 		sc := demoServer()
-		sc.Units, sc.Issues = sc.Places, nil
+		sc.Units, sc.Issues, sc.Stacks[5].Movable, sc.Stacks[5].Suggested = sc.Places, nil, true, true
 		e.useScan(sc)
 		e.update(func(s *State) {
 			s.Opened = &Opened{File: "/media/usb/homelab-2026-12-26-1610.tar.gz", ID: "demo", Made: time.Now()}

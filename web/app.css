@@ -95,6 +95,7 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--blue);margin:0;fl
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px}
 .card{position:relative;text-align:left;background:var(--box);color:var(--kraft);border:0;border-radius:5px;box-shadow:inset 0 -9px 0 var(--box2);padding:42px 22px 30px;font-weight:400}
 .card::before{content:"";position:absolute;top:0;left:50%;width:44px;height:24px;margin-left:-22px;background:var(--tape)}
+.card:last-child:nth-child(odd){grid-column:1/-1}
 .card b{display:block;font-size:22px;line-height:1.2;margin-bottom:6px}
 .card:hover{filter:brightness(1.06)}
 
@@ -111,6 +112,11 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--blue);margin:0;fl
 .dock{margin-top:24px}
 .pair.two{grid-template-columns:minmax(0,300px) minmax(0,1fr)}
 .msg.good{border-color:var(--ok)}
+
+.split{display:flex;justify-content:space-between;align-items:end;gap:16px}
+.split h2{margin-bottom:4px}
+.split button{padding:5px 13px;font-size:16px}
+dialog ul{margin:12px 0;padding-left:20px;max-height:40vh;overflow:auto}
 
 /* progress */
 .bar{height:16px;border-radius:4px;background:var(--line);overflow:hidden;margin:18px 0 8px}

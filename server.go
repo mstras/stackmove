@@ -146,6 +146,20 @@ func (e *engine) handler(key string) http.Handler {
 		}
 		return e.Send(b.Items)
 	})
+	post("save", func(r *http.Request) error {
+		var b struct{ Stack string }
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.SaveSettings(b.Stack)
+	})
+	post("clear", func(r *http.Request) error {
+		var b struct{ Items []string }
+		if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
+			return err
+		}
+		return e.Clear(b.Items)
+	})
 	mux.HandleFunc("GET /api/file", e.download)
 	mux.HandleFunc("POST /api/upload", e.upload)
 

@@ -227,6 +227,7 @@ func (s *Stack) addContainer(c inspected, name string, sc *Scan) {
 		}
 	}
 	for _, m := range c.Mounts {
+		k.Targets = append(k.Targets, path.Clean(m.Destination))
 		if m.Type == "volume" {
 			k.Mounts = append(k.Mounts, m.Name)
 		} else if m.Type == "bind" {
@@ -310,7 +311,12 @@ func (s *Stack) findFiles(ctx context.Context, cs []inspected, hostPath func(str
 		return []Issue{s.hold("Its compose file wasn't found", "Save the file as compose.yaml in the stack's folder, deploy it once from there, then scan again.")}
 	}
 	cfg, serr, err := s.config(ctx)
+	vars, _ := s.recoverVars(ctx, cs)
+	saved := s.savedVars()
 	if err != nil {
+		if need := requiredVars(serr); len(need) > 0 {
+			return []Issue{s.lostSettings(need, vars)}
+		}
 		return []Issue{s.hold("Its compose file can't be read", firstLine(serr)+" If a tool such as Portainer or Dockhand holds its settings, add them to a .env file next to the compose file and scan again.")}
 	}
 	s.Config = cfg.mounts()
@@ -355,13 +361,71 @@ func (s *Stack) findFiles(ctx context.Context, cs []inspected, hostPath func(str
 			}
 		}
 	}
+	// Variables that were set when the app started, but that no file sets now.
+	unset := map[string]bool{}
+	for n, v := range vars {
+		if _, ok := saved[n]; !ok && v != "" && !s.sameWithout(ctx, n, v) {
+			unset[n] = true
+		}
+	}
 	if len(lost) > 0 {
-		iss = append(iss, s.hold("Some of its settings aren't saved in a file: "+keys(lost), "They were probably entered in Portainer, Dockhand or a terminal. Add them to the .env file next to its compose file, then scan again."))
+		for n := range unset {
+			lost[n] = true
+		}
+		iss = append(iss, s.lostSettings(lost, vars))
+	} else if len(unset) > 0 {
+		iss = append(iss, s.lostSettings(unset, vars))
+	}
+	if len(unset) > 0 {
+		changed = map[string]bool{}
 	}
 	if len(changed) > 0 {
 		iss = append(iss, Issue{Level: "note", Stack: s.Name, Title: "Its files were edited after it last started: " + keys(changed), Fix: "The new server will use the values in the files."})
 	}
 	return iss
+}
+
+// lostSettings holds the stack back, and offers to save what could be recovered.
+func (s *Stack) lostSettings(names map[string]bool, vars map[string]string) Issue {
+	s.Missing = nil
+	saved := s.savedVars()
+	for n, v := range vars {
+		if _, ok := saved[n]; !ok && v != "" {
+			s.Missing = append(s.Missing, n)
+		}
+	}
+	sort.Strings(s.Missing)
+	for _, n := range s.Missing {
+		names[n] = true
+	}
+	i := s.hold("Some of its settings aren't saved in a file: "+keys(names), "They were probably entered in Portainer, Dockhand or a terminal.")
+	if len(s.Missing) > 0 {
+		i.Action = "save"
+		i.Fix += " stackmove can read them from the running app and save them in " + s.envFile() + "."
+	} else {
+		i.Fix += " Add them to the .env file next to its compose file, then scan again."
+	}
+	return i
+}
+
+var requiredRe = regexp.MustCompile(`required variable (\w+) is missing`)
+
+func requiredVars(serr string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range requiredRe.FindAllStringSubmatch(serr, -1) {
+		out[m[1]] = true
+	}
+	return out
+}
+
+// sameWithout reports whether the stack comes out the same with a variable
+// left unset, for example because it equals the default in the file.
+func (s *Stack) sameWithout(ctx context.Context, name, value string) bool {
+	a, _, e1 := localBoth(ctx, "docker", append(s.composeArgs(nil), "--profile", "*", "config", "--format", "json")...)
+	c := command(ctx, "docker", append(s.composeArgs(nil), "--profile", "*", "config", "--format", "json")...)
+	c.Env = append(c.Env, name+"="+value)
+	b, e2 := c.Output()
+	return e1 == nil && e2 == nil && a == string(b)
 }
 
 func sameFile(a, b string) bool {

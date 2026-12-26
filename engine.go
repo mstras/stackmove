@@ -180,42 +180,60 @@ func (e *engine) Scan() error {
 	if e.s.Demo {
 		return e.demoScan()
 	}
-	return e.start("scan", []string{"Look at this server", "Measure your data"}, func(ctx context.Context, j *jobCtl) error {
-		j.next()
-		sc, err := doScan(ctx)
-		if err != nil {
-			return err
-		}
-		e.useScan(sc)
-		j.next()
-		if e.task() == "storage" {
-			return e.measureStores(ctx, sc, j)
-		}
-		for i, p := range sc.Places {
-			j.now("%s", p.Path)
-			n := measure(ctx, sourceOf(sc, p))
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			e.update(func(s *State) {
-				s.Scan.Places[i].Size = n
-				s.Groups = groups(s.Scan)
-				s.Job.Pct = float64(i+1) * 100 / float64(len(sc.Places))
-			})
-		}
-		return nil
+	if e.task() == "declutter" {
+		return e.FindJunk()
+	}
+	steps := []string{"Look at this server", "Measure your data", "Look inside your containers"}
+	if e.task() == "storage" {
+		steps = steps[:2]
+	}
+	return e.start("scan", steps, func(ctx context.Context, j *jobCtl) error {
+		return e.look(ctx, j)
 	})
+}
+
+func (e *engine) look(ctx context.Context, j *jobCtl) error {
+	j.next()
+	sc, err := doScan(ctx)
+	if err != nil {
+		return err
+	}
+	e.useScan(sc)
+	j.next()
+	if e.task() == "storage" {
+		return e.measureStores(ctx, sc, j)
+	}
+	for i, p := range sc.Places {
+		j.now("%s", p.Path)
+		n := measure(ctx, sourceOf(sc, p))
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		e.update(func(s *State) {
+			s.Scan.Places[i].Size = n
+			s.Groups = groups(s.Scan)
+			s.Job.Pct = float64(i+1) * 100 / float64(len(sc.Places))
+		})
+	}
+	j.next()
+	return e.lookInside(ctx, sc, j)
 }
 
 func (e *engine) useScan(sc *Scan) {
 	e.update(func(s *State) {
 		first := s.Scan == nil
 		old := s.Picked
+		held := map[string]bool{}
+		if !first {
+			for _, x := range s.Scan.Stacks {
+				held[x.Name] = !x.Movable
+			}
+		}
 		s.Scan, s.Picked, s.Where, s.Checks = sc, map[string]bool{}, map[string]Where{}, nil
 		s.Copied = time.Time{}
 		for _, x := range sc.Stacks {
 			was, known := old[x.Name]
-			s.Picked[x.Name] = x.Movable && (first && x.Suggested || !first && (!known || was))
+			s.Picked[x.Name] = x.Movable && (first && x.Suggested || !first && (!known || was || held[x.Name]))
 			s.Where[x.Name] = Where{State: "old"}
 		}
 		s.Groups = groups(sc)
@@ -286,7 +304,7 @@ func (e *engine) Connect(host string, port int) error {
 	if e.moved() {
 		return errors.New("Your apps have already moved, so the new server can't be changed now.")
 	}
-	if t := e.task(); t == "pack" || t == "unpack" {
+	if t := e.task(); t != "move" && t != "storage" {
 		return errors.New("That isn't needed here.")
 	}
 	if e.phase() == "look" && !e.hasScan() {
@@ -397,7 +415,7 @@ func (e *engine) Plan(picked map[string]bool, m map[string]string, skip map[stri
 	if st.Scan == nil || st.Target == nil || !st.Target.Ready {
 		return errors.New("Connect to the new server first.")
 	}
-	if st.Task == "pack" || st.Task == "storage" {
+	if st.Task != "move" && st.Task != "unpack" {
 		return errors.New("That isn't needed here.")
 	}
 	clean := map[string]string{}
@@ -593,7 +611,7 @@ func (e *engine) Recover() {
 
 // Begin picks a task on the first page.
 func (e *engine) Begin(task string) error {
-	if task != "move" && task != "pack" && task != "unpack" && task != "storage" {
+	if task != "move" && task != "pack" && task != "unpack" && task != "storage" && task != "declutter" {
 		return errors.New("Pick something to do first.")
 	}
 	if err := e.Home(); err != nil {

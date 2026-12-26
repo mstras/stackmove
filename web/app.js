@@ -50,7 +50,7 @@ function locked() {
 const view = () => {
   const j = S.job, t = S.task
   if (!t && !(j?.running)) return 'home'
-  if (t === 'pack') return j?.running && j.kind !== 'scan' ? 'packing' : S.pack ? 'packed' : S.scan && !running('scan') ? 'pack' : 'look'
+  if (t === 'pack') return j?.running && j.kind === 'save' ? 'look' : j?.running && j.kind !== 'scan' ? 'packing' : S.pack ? 'packed' : S.scan && !running('scan') ? 'pack' : 'look'
   if (t === 'unpack') {
     if (j?.kind === 'rollback' && (j.running || j.error)) return 'rollback'
     if (!S.opened) return 'open'
@@ -59,6 +59,7 @@ const view = () => {
     if (running('retry')) return 'done'
     return { copy: 'unpack' }[S.phase] || S.phase
   }
+  if (t === 'declutter') return S.looked && !running('junk') ? 'declutter' : 'looking'
   if (t === 'storage') {
     if (running('scan') || !S.scan) return 'look'
     if (S.shift || (running() && ['shift', 'unshift', 'tidy'].includes(j.kind)) || (j?.kind === 'shift' && j.error)) return 'shift'
@@ -68,7 +69,7 @@ const view = () => {
   }
   if (!S.scan) return 'look'
   if (j?.running || j?.error) {
-    const v = { scan: 'look', connect: 'connect', check: 'choose', copy: 'copy', switch: 'switch', retry: 'done', rollback: 'rollback' }[j.kind]
+    const v = { scan: 'look', connect: 'connect', check: 'choose', copy: 'copy', switch: 'switch', retry: 'done', rollback: 'rollback', save: 'look' }[j.kind]
     if (j.kind === 'switch' && S.phase === 'done' && !j.running) return 'done'
     if (j.kind === 'connect' && S.phase === 'look') return 'connect'
     return v
@@ -89,7 +90,7 @@ function draw(force) {
   if (S.task === 'storage' && v === 'connect' && !local && !S.target && !S.job?.error) v = 'storage'
   $('#demo').hidden = !S.demo
   rail(v); scene()
-  const key = JSON.stringify([v, err, S.job, S.scan?.issues, S.groups, S.target, S.checks, S.copied, S.where, S.closed, S.record, S.picked, S.task, S.pack, S.opened, S.shift, S.sent, S.paused, S.scan?.stores])
+  const key = JSON.stringify([v, err, S.job, S.scan?.issues, S.groups, S.target, S.checks, S.copied, S.where, S.closed, S.record, S.picked, S.task, S.pack, S.opened, S.shift, S.sent, S.paused, S.scan?.stores, S.junk, S.cleared, S.looked, S.saved])
   if (!force && key === shown) return
   const typing = document.activeElement?.closest?.('#step') && document.activeElement.matches('input,select')
   if (!force && typing && !running()) return
@@ -137,7 +138,7 @@ function scene() {
   if (moved) { const v = document.startViewTransition(put); v.ready.catch(() => {}); v.finished.catch(() => {}) } else put()
 }
 
-const issues = l => l.length ? `<ul class="list warn">${l.map(i => `<li class="${i.level}"><b>${i.stack ? esc(i.stack) + ': ' + esc(i.title[0].toLowerCase() === 'i' ? i.title[0].toLowerCase() + i.title.slice(1) : i.title) : esc(i.title)}</b><span class="soft">${esc(i.fix)}</span></li>`).join('')}</ul>` : ''
+const issues = l => l.length ? `<ul class="list warn">${l.map(i => `<li class="${i.level}"><b>${i.stack ? esc(i.stack) + ': ' + esc(/^(Its?|Some) /.test(i.title) ? i.title[0].toLowerCase() + i.title.slice(1) : i.title) : esc(i.title)}</b><span class="soft">${esc(i.fix)}</span>${i.action === 'save' ? `<button style="margin-top:10px" data-save="${esc(i.stack)}">Save its settings</button>` : ''}</li>`).join('')}</ul>` : ''
 const progress = () => {
   const j = S.job, on = j.steps.find(s => s.state === 'doing')
   return (j.running ? `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(j.pct)}" aria-label="${esc(on?.name)}"><i style="width:${j.pct}%"></i></div><div class="now"><span>${esc(j.now)}</span><span>${j.rate ? esc(j.rate.replace(/([\d.]+)([kMG]?B)/, '$1 $2')) : ''}</span></div>` : '') +
@@ -161,13 +162,15 @@ const PAGES = {
 <div class="cards">${c('move', 'Move to a new server', 'Both servers are on. Your apps keep running while the data copies, and you can go back.')}
 ${c('pack', 'Pack into one file', 'Put everything in a single file, to carry on a USB drive or keep as a backup.')}
 ${c('unpack', 'Unpack a file here', 'This is the new server, and you have a file that stackmove packed.')}
-${c('storage', 'Move storage', 'Put a volume or folder on a bigger drive, or copy it to another server.')}</div>`
+${c('storage', 'Move storage', 'Put a volume or folder on a bigger drive, or copy it to another server.')}
+${c('declutter', 'Clear out what you don’t use', 'Find old images, volumes and folders, and pick what to delete. Good to do before a move.')}</div>`
   },
   pack() {
     if (!form?.picked) form = { ...form, picked: { ...S.picked } }
     const n = Object.values(form.picked).filter(Boolean).length
     const use = S.groups.reduce((a, g) => a < 0 || g.size < 0 ? -1 : a + g.size, 0)
     return `<h1>Pack into one file</h1><p>${use < 0 ? 'Your data is being measured.' : `All of your stacks together have ${size(use)} of data.`} Each app is off only while its own data is packed.</p>
+${S.saved ? `<div class="msg good"><p>Saved ${esc(S.saved.stack)}’s settings in ${esc(S.saved.file)}.</p></div>` : ''}${jobError('save')}
 ${picker()}
 <h2>Where to save it</h2><div class="field"><label for="folder">Folder on this server</label><input type="text" class="path" id="folder" data-f="folder" spellcheck="false" autocapitalize="off" placeholder="/media/usb" value="${esc(form.folder ?? '')}"><p class="soft">Leave it empty to use this server’s main drive. You can download the file to your computer afterwards.</p></div>
 <div class="field"><label for="pw">Password</label><input type="password" id="pw" data-f="password" autocomplete="new-password" value="${esc(form.password ?? '')}"><p class="soft">Recommended, because the file contains your apps’ passwords. There’s no way in without it, so write it down.</p></div>
@@ -177,6 +180,17 @@ ${picker()}
 ${jobError('pack')}
 <div class="act"><button class="go" data-do="pack" ${n ? '' : 'disabled'}>Pack ${count(n, 'stack')}</button></div>
 ${S.scan.issues.length ? `<h2>Worth knowing first</h2>${issues(S.scan.issues)}` : ''}`
+  },
+  looking() { return `<h1>${running() ? 'Looking for things you don’t use' : 'That didn’t finish'}</h1><p>This only reads. Nothing is changed.</p>${S.job ? progress() : ''}${running() ? stop : '<div class="act"><button class="go" data-do="scan">Look again</button></div>'}` },
+  declutter() {
+    if (running('clear')) return `<h1>Clearing out</h1>${progress()}${stop}`
+    const f = form = { junk: {}, ...form }, l = S.junk || [], on = l.filter(x => f.junk[x.id]), c = S.cleared
+    const part = (t, d, ks, all) => { const g = l.filter(x => ks.includes(x.kind)); return g.length ? `<div class="split"><h2>${t}</h2>${all ? `<button data-all="${ks}">${g.every(x => f.junk[x.id]) ? 'Untick all' : 'Tick all'}</button>` : ''}</div><p class="soft">${d}</p><ul class="list stores">${g.map(x => `<li><label><input type="checkbox" id="j${l.indexOf(x)}" data-junk="${esc(x.id)}" ${f.junk[x.id] ? 'checked' : ''}><span class="nm">${x.kind === 'folder' || x.kind === 'volume' ? `<span class="path">${esc(x.name)}</span>` : esc(x.name)}<span class="soft">${esc(x.note || '')}</span></span><span class="sz"><b>${size(x.size)}</b></span></label></li>`).join('')}</ul>` : '' }
+    return `<h1>${l.length ? 'Clear out what you don’t use' : 'Nothing to clear out'}</h1><p>${l.length ? 'No container uses these, running or stopped. Nothing is ticked for you.' : 'Everything on this server is used by a container.'}</p>
+${c ? `<div class="msg ${c.kept?.length ? 'note' : 'good'}"><p>${count(c.count, 'item')} deleted, and ${size(c.freed)} freed.${c.kept?.length ? '\nKept:\n' + esc(c.kept.join('\n')) : ''}</p></div>` : ''}${jobError('clear')}
+${part('Folders and volumes', 'These can hold data you want. Once deleted, they’re gone, so open them first if you’re not sure.', ['folder', 'volume'])}
+${part('Images', 'These are the apps themselves, without your data. Docker downloads them again if you need them, unless you built them yourself.', ['image', 'cache'], true)}
+${l.length ? `<div class="act"><button class="${on.some(x => x.kind === 'folder' || x.kind === 'volume') ? 'risk' : 'go'}" data-ask="clear" ${on.length ? '' : 'disabled'}>Delete${on.length ? ' ' + count(on.length, 'item') : ''}</button><span class="soft">${on.length ? 'About ' + size(on.reduce((a, x) => a + x.size, 0)) : 'Nothing picked yet'}</span></div>` : ''}`
   },
   packing() { return `<h1>${S.job.kind === 'resume' ? 'Starting your apps' : 'Packing'}</h1><p>You can close this page and come back.</p>${progress()}${S.job.kind === 'pack' ? stop : ''}` },
   packed() {
@@ -241,10 +255,11 @@ ${bad ? progress() : ''}<div class="act"><button class="go" data-do="send">${bad
 <div class="act"><button class="risk" data-ask="tidy">Delete the old copy</button><button data-do="keep">Keep it for now</button></div>`
   },
   look() {
-    if (running('scan') || !S.scan) return `<h1>${S.job?.running ? 'Looking at this server' : 'The scan didn’t finish'}</h1><p>This only reads. Nothing is changed.</p>${S.job ? progress() : ''}${S.job?.running ? '' : '<div class="act"><button class="go" data-do="scan">Scan again</button></div>'}`
+    if (running('scan') || running('save') || !S.scan) return `<h1>${running('save') ? 'Saving settings' : S.job?.running ? 'Looking at this server' : 'The scan didn’t finish'}</h1><p>${running('save') ? 'Then stackmove scans again.' : 'This only reads. Nothing is changed.'}</p>${S.job ? progress() : ''}${S.job?.running ? '' : '<div class="act"><button class="go" data-do="scan">Scan again</button></div>'}`
     const n = S.scan.stacks.length, can = S.scan.stacks.filter(s => s.movable).length, tot = S.groups.reduce((a, g) => a < 0 || g.size < 0 ? -1 : a + g.size, 0)
     if (!n) return `<h1>There are no Compose stacks here</h1><p>stackmove moves apps that were started with Docker Compose. Run it on the server your apps are on now.</p><div class="act"><button data-do="scan">Scan again</button></div>`
     return `<h1>${can === n ? `All ${count(n, 'stack')} can move` : `${can} of ${n} stacks can move`}</h1><p>${tot < 0 ? 'Their data is being measured' : `They have ${size(tot)} of data`}, found in ${count(S.groups.length, 'place')}. You can pick what goes, and where, in a moment.</p>
+${S.saved ? `<div class="msg good"><p>Saved ${esc(S.saved.stack)}’s settings in ${esc(S.saved.file)}.</p></div>` : ''}${jobError('save')}
 <div class="act"><button class="go" data-do="next-connect">Connect the new server</button><button data-do="scan">Scan again</button></div>
 ${S.scan.issues.length ? `<h2>Worth knowing first</h2>${issues(S.scan.issues)}` : ''}`
   },
@@ -322,10 +337,13 @@ ${S.scan.ip ? `<li><b>Give ${nw} the old address, ${esc(S.scan.ip)}</b><span cla
 
 const ASK = {
   switch: () => [`Switch over now?`, `Your apps will be off until they start on ${esc(S.target.name)}.`, 'Switch over', 'go'],
+  save: () => { const s = S.scan.stacks.find(x => x.name === askArg); return [`Save ${esc(askArg)}’s settings?`, `stackmove reads ${s.missing.length > 1 ? 'these' : 'this'} from the running app and writes ${s.missing.length > 1 ? 'them' : 'it'} to <span class="path">${esc((s.envFiles || []).at(-1) || s.dir + '/.env')}</span>. Only root and the file’s owner can read it. If the file exists, a copy is kept.<ul>${s.missing.map(m => `<li class="path">${esc(m)}</li>`).join('')}</ul>`, 'Save settings', 'go'] },
+  clear: () => { const on = S.junk.filter(x => form.junk[x.id]), d = on.filter(x => x.kind === 'folder' || x.kind === 'volume'); return [`Delete ${count(on.length, 'item')}?`, d.length ? `This can’t be undone. All data in ${d.length > 1 ? 'these' : 'this'} will be gone for good:<ul>${d.map(x => `<li class="path">${esc(x.name)}</li>`).join('')}</ul>${on.length > d.length ? `${count(on.length - d.length, 'other item')} can be downloaded or built again.` : ''}` : 'Your data isn’t touched. Docker downloads an image again if you need it, unless you built it yourself.', 'Delete', 'risk'] },
   tidy: () => ['Delete the old copy?', `This deletes <span class="path">${esc(S.shift.old)}</span> and frees ${size(S.shift.size)}. It can’t be undone.`, 'Delete it', 'risk'],
   rollback: () => S.task === 'unpack' ? ['Remove these apps?', `They stop and are removed from this server. The unpacked data stays, and so does the packed file.`, 'Remove them', 'risk'] : ['Go back to the old server?', `Your apps stop on ${esc(S.target.name)} and start on ${esc(S.scan.host)} exactly as they were. Anything saved on ${esc(S.target.name)} since the switch isn’t copied back.<label class="check"><input type="checkbox" id="force"><span>The new server is off or broken, so skip it</span></label>`, 'Go back', 'risk'],
   finish: () => ['Finish the move?', `This removes stackmove’s access to ${esc(S.target.name)}. After that, going back to ${esc(S.scan.host)} is something you’d do by hand.`, 'Finish the move', 'go']
 }
+let askArg = ''
 function ask(k) {
   const [t, b, y, c] = ASK[k](), d = $('#ask')
   d.innerHTML = `<h1 id="askt">${t}</h1><div>${b}</div><div class="act"><button class="${c}" data-yes="${k}">${y}</button><button data-no>Not yet</button></div>`
@@ -346,7 +364,9 @@ document.addEventListener('click', async e => {
   }
   if ('no' in d) return $('#ask').close()
   if (d.ask) return ask(d.ask)
-  if (d.yes) { const force = !!$('#force')?.checked; $('#ask').close(); await act(d.yes, d.yes === 'tidy' ? { delete: true } : { force }) }
+  if (d.yes) { const force = !!$('#force')?.checked; $('#ask').close(); await act(d.yes, d.yes === 'tidy' ? { delete: true } : d.yes === 'save' ? { stack: askArg } : d.yes === 'clear' ? { items: Object.keys(form.junk).filter(k => form.junk[k]) } : { force }); if (d.yes === 'clear' || d.yes === 'save') { form = null } }
+  if (d.save) { askArg = d.save; return ask('save') }
+  if (d.all) { const g = S.junk.filter(x => d.all.split(',').includes(x.kind)), v = !g.every(x => form.junk[x.id]); g.forEach(x => form.junk[x.id] = v); return draw(true) }
   if (d.begin) { form = null; local = ''; await act('begin', { task: d.begin }); scrollTo(0, 0) }
   if (b.id === 'home') { form = null; local = ''; await act('home') }
   if (d.retry) await act('retry', { stack: d.retry })
@@ -369,6 +389,7 @@ document.addEventListener('input', e => {
   const d = e.target.dataset
   if (e.target.id === 'host' || e.target.id === 'port') form = { ...form, host: $('#host').value, port: $('#port').value }
   if (d.f) { form = { ...form, [d.f]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }; if (d.f === 'disk') { form.dest = (form.disk === '/' ? '/srv' : form.disk) + '/' + base(form.for); draw(true) } }
+  if (d.junk) { form.junk[d.junk] = e.target.checked; draw(true) }
   if (d.item) { form.items[d.item] = e.target.checked; draw(true) }
   if (d.pick) { form.picked[d.pick] = e.target.checked; draw(true) }
   if (d.dest) form.map[d.dest] = e.target.value

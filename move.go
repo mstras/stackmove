@@ -68,7 +68,7 @@ func (s *State) ownList() string {
 func (e *engine) checkRoom(ctx context.Context, st *State, r remote, units []Place) ([]Issue, error) {
 	iss := []Issue{}
 	add := func(level, stack, title, fix string) {
-		iss = append(iss, Issue{level, stack, title, fix})
+		iss = append(iss, Issue{Level: level, Stack: stack, Title: title, Fix: fix})
 	}
 	// For each new folder: the disk it lands on, free space, and whether it already holds something.
 	var sh strings.Builder
@@ -139,7 +139,7 @@ printf '%s|%s|%s|%s\n' "$(df -PB1 "$m" | awk 'NR==2{print $4}')" "$(stat -c %d "
 func (e *engine) checkApps(ctx context.Context, st *State, r remote) ([]Issue, error) {
 	iss := []Issue{}
 	add := func(level, stack, title, fix string) {
-		iss = append(iss, Issue{level, stack, title, fix})
+		iss = append(iss, Issue{Level: level, Stack: stack, Title: title, Fix: fix})
 	}
 	// Ports, devices and container names.
 	var ports, devs, names []string
